@@ -1,0 +1,8 @@
+{
+  "mode": "simulation_only",
+  "max_age_ms": 750,
+  "receipt_timeout_s": 0.25,
+  "heartbeat_timeout_s": 1.0,
+  "min_confidence": {"FOREIGN_MATERIAL":0.9,"OVERSIZED_MATERIAL":0.9,"BELT_SWAY":0.9,"BELT_SLIP":0.9,"BELT_RIP":0.9,"SPILLAGE":0.9,"ABNORMAL_LOADING":0.9},
+  "note": "All thresholds, camera IDs and protocol allocation are illustrative; not site-approved."
+}

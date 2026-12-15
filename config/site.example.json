@@ -1,0 +1,8 @@
+{
+  "mode": "isolated_lab_only",
+  "approved": false,
+  "modbus": {"host": null, "port": null, "device_id": null, "per_belt_base_zero_based": {}},
+  "logix": {"route": null, "per_belt_tag_prefix": {}},
+  "camera_urls_from_environment": {},
+  "note": "No plant endpoints or register assignments. Not a production deployment configuration."
+}

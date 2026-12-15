@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>Model admin · BeltGuard AI</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="assets/advait-mark.webp" type="image/webp">
+<link rel="stylesheet" href="assets/common.css">
+<script src="assets/common.js"></script>
+</head>
+<body>
+<main>
+  <div class="page-heading"><div><div class="eyebrow">ConveyorGuard / Model details</div>
+    <h1>Trained model</h1><p>Review the deployed classifier, belt detector, evaluation results, and inference timing.</p></div></div>
+  <div class="grid g3">
+    <section class="panel"><h2>Deployed model</h2><dl class="kv" id="card"></dl></section>
+    <section class="panel"><h2>Alarm logic</h2><dl class="kv" id="logic"></dl></section>
+    <section class="panel"><h2>Live runtime telemetry <span class="r small muted">this session</span></h2><div id="tele"></div></section>
+  </div>
+
+  <section class="panel"><h2>Held-out test results <span class="r muted" id="testn"></span></h2><div class="grid g4" id="kpis"></div></section>
+
+  <div class="grid g2">
+    <section class="panel"><h2>Confusion matrix @ alarm threshold</h2><div id="cm"></div></section>
+    <section class="panel"><h2>Belt ROI detector (YOLO11n) &amp; shortcut audit</h2><div id="roi"></div></section>
+  </div>
+
+  <details class="panel"><summary>Model comparison on the same test split</summary><div id="bench"></div></details>
+
+  <div class="grid g2">
+    <details class="panel"><summary>Per-video results</summary><div id="pervideo"></div></details>
+    <details class="panel"><summary>Event-level results</summary><div id="events"></div></details>
+  </div>
+
+  <details class="panel"><summary>Robustness under synthetic image corruption</summary><div id="stress"></div></details>
+  <details class="panel"><summary>Evaluation figures</summary><div class="figs" id="figs"></div></details>
+</main>
+<script>
+header('/model');
+const PCT = v => pct(v, 1);
+gated('Model details', async () => {
+  const m = await api('/api/model'), t = m.test || {};
+  $('#card').innerHTML = `
+    <dt>Architecture</dt><dd>${esc(m.arch)} (supervised classifier)</dd>
+    <dt>Weights</dt><dd>${esc(m.weights.file)} · ${m.weights.size_mb} MB</dd>
+    <dt>SHA-256</dt><dd class="mono small" title="${m.weights.sha256}">${esc((m.weights.sha256 || '').slice(0, 24))}…</dd>
+    <dt>Trained</dt><dd>${esc(m.created)} · seed ${m.seed}</dd>
+    <dt>ROI model</dt><dd>${m.roi_weights ? `${esc(m.roi_weights.file)} · ${m.roi_weights.size_mb} MB` : '—'}</dd>
+    <dt>Device</dt><dd>${esc(m.device)}</dd>
+    <dt>Pre-processing</dt><dd>${esc(m.preprocessing && m.preprocessing.crop)} → ${esc(m.preprocessing && m.preprocessing.resize)}</dd>`;
+  const rule = m.selection_rule || {};
+  $('#logic').innerHTML = `
+    <dt>Raise threshold</dt><dd>${num(m.threshold_on, 5)}</dd>
+    <dt>Clear threshold</dt><dd>${num(m.threshold_off, 5)} (hysteresis)</dd>
+    <dt>Region confirmation</dt><dd>${m.debounce ? `${m.debounce.k} of ${m.debounce.n} observations per track · verified objects count 1.5 per hit · 0.75 s occlusion grace (video time)` : '—'}</dd>
+    <dt>Localization</dt><dd>Colour-novel regions verified one by one by the trained classifier (per-object score), with approximate Grad-CAM attention only as a labelled fallback; not a trained object detector and not validated on annotated footage. Historical event metrics below describe the classifier's original debounce pipeline, not this tracker.</dd>
+    <dt>Selection rule</dt><dd>best robust validation AUPRC</dd>
+    ${Object.entries(rule.robust_val_auprc || {}).map(([a, v]) => `<dt class="small">${esc(a)}</dt><dd class="small ${a === m.arch ? 'ok' : ''}">${num(v, 4)}</dd>`).join('')}
+    <dt>PLC gate</dt><dd>confidence ‰ ≥ ${Math.round(m.threshold_on * 1000)} · frame age ≤ 750 ms</dd>`;
+  $('#testn').textContent = t.n == null ? 'No test metrics supplied' : `${t.n} frames · anomaly prevalence ${PCT(t.prevalence)}`;
+  const ci = m.test_ci || {}, kp = [['AUROC', t.auroc, ci.auroc], ['AUPRC', t.auprc, ci.auprc], ['Recall', t.recall, ci.recall],
+    ['Precision', t.precision, ci.precision], ['F1', t.f1, ci.f1], ['Specificity', t.specificity], ['False-alarm rate', t.false_alarm_rate], ['ECE', t.ece]];
+  $('#kpis').innerHTML = kp.map(([n, v, c]) => `<div class="kpi"><b>${n === 'ECE' ? num(v, 4) : PCT(v)}</b><span>${n}${c ? `<br>95% CI ${PCT(c[0])}–${PCT(c[1])}` : ''}</span></div>`).join('');
+  $('#cm').innerHTML = `<table style="max-width:460px"><tr><th></th><th class="n">Pred normal</th><th class="n">Pred foreign</th></tr>
+    <tr><th>True normal</th><td class="n big ok">${num(t.tn, 0)}</td><td class="n big warn">${num(t.fp, 0)}</td></tr>
+    <tr><th>True foreign</th><td class="n big bad">${num(t.fn, 0)}</td><td class="n big ok">${num(t.tp, 0)}</td></tr></table>
+    <div class="small muted" style="margin-top:6px">threshold ${num(t.threshold, 5)} · balanced accuracy ${PCT(t.balanced_acc)} · F2 ${PCT(t.f2)}</div>`;
+  const r = m.roi || {}, a = m.audit || {};
+  $('#roi').innerHTML = `<dl class="kv"><dt>mAP@50</dt><dd>${PCT(r.map50)}</dd><dt>mAP@50–95</dt><dd>${PCT(r.map50_95)}</dd><dt>Precision / recall</dt><dd>${PCT(r.precision)} / ${PCT(r.recall)}</dd>
+    <dt>Training</dt><dd>${num(r.epochs, 0)} epochs @ ${num(r.imgsz, 0)} px</dd>
+    <dt>Shortcut audit</dt><dd>crop-height AUROC ${num(a.height_auroc, 3)} · file-size AUROC ${num(a.filesize_auroc, 3)} (n=${num(a.n, 0)})</dd>
+    <dt>Mitigation</dt><dd>${esc(a.mitigation)}</dd></dl>`;
+  $('#bench').innerHTML = table([
+    {t: 'Model', f: x => `${esc(x.arch)}${x.arch === m.arch ? ' <span class="chip ok">DEPLOYED</span>' : ''}`},
+    {t: 'Params M', n: 1, f: x => num(x.params_m, 1)}, {t: 'Latency b1', n: 1, f: x => ms(x.latency_ms)},
+    {t: 'img/s', n: 1, f: x => num(x.throughput, 0)}, {t: 'AUROC', n: 1, f: x => num(x.auroc, 4)}, {t: 'AUPRC', n: 1, f: x => num(x.auprc, 4)},
+    {t: 'Recall', n: 1, f: x => PCT(x.recall)}, {t: 'Precision', n: 1, f: x => PCT(x.precision)}, {t: 'F1', n: 1, f: x => PCT(x.f1)},
+    {t: 'False alarms', n: 1, f: x => PCT(x.false_alarm_rate)}, {t: 'ECE', n: 1, f: x => num(x.ece, 4)},
+  ], m.benchmark.map(x => ({...x, _cls: x.arch === m.arch ? 'sel' : ''})));
+  $('#pervideo').innerHTML = table([{t: 'Video', k: 'video'}, {t: 'Material', k: 'material'}, {t: 'Frames', n: 1, f: x => num(x.n, 0)},
+    {t: 'Anomalies', n: 1, f: x => num(x.anomalies, 0)}, {t: 'Recall', n: 1, f: x => PCT(x.recall)}, {t: 'Precision', n: 1, f: x => PCT(x.precision)},
+    {t: 'False alarms', n: 1, f: x => PCT(x.false_alarm_rate)}], m.per_video);
+  $('#events').innerHTML = table([{t: 'Video', k: 'video'}, {t: 'Episodes', n: 1, f: x => num(x.episodes, 0)}, {t: 'Detected', n: 1, f: x => num(x.detected, 0)},
+    {t: 'False-alarm events', n: 1, f: x => num(x.false_alarm_events, 0)}, {t: 'Median delay (src frames)', n: 1, f: x => num(x.median_delay_src_frames, 0)}], m.event_level);
+  $('#stress').innerHTML = table([{t: 'Corruption', k: 'corruption'}, {t: 'AUROC', n: 1, f: x => num(x.auroc, 4)}, {t: 'AUPRC', n: 1, f: x => num(x.auprc, 4)},
+    {t: 'Recall', n: 1, f: x => PCT(x.recall)}, {t: 'False alarms', n: 1, f: x => `<span class="${x.false_alarm_rate > .05 ? 'bad' : ''}">${PCT(x.false_alarm_rate)}</span>`}], m.stress);
+  $('#figs').innerHTML = m.figures.map(f => `<figure style="margin:0"><img data-figure="${esc(f)}" alt="${esc(f)}" onclick="zoom(this.src)"><figcaption class="small muted">${esc(f)}</figcaption></figure>`).join('') || '<p class="muted">No evaluation figures were mounted.</p>';
+  // Figures are private: fetch them with the sign-in token (an <img src> request can't carry it).
+  document.querySelectorAll('img[data-figure]').forEach(async img => {
+    const r = await fetch(`api/figure/${img.dataset.figure}`, {headers: {Authorization: `Bearer ${token()}`}});
+    if (r.ok) img.src = URL.createObjectURL(await r.blob());
+  });
+  poll(async () => {
+    const s = await api('/api/state'); chips(s); const tl = s.telemetry;
+    const row = (n, k) => tl[k] ? `<tr><td>${n}</td><td class="n">${ms(tl[k].p50)}</td><td class="n">${ms(tl[k].p95)}</td><td class="n">${ms(tl[k].max)}</td></tr>` : `<tr><td>${n}</td><td colspan="3" class="muted">—</td></tr>`;
+    $('#tele').innerHTML = `<div class="small muted">${tl.frames_scored} frames scored · ${s.events.length} alarms · ${esc(s.source)}</div>
+      <table><tr><th>Stage</th><th class="n">p50</th><th class="n">p95</th><th class="n">max</th></tr>
+      ${row('Belt ROI (YOLO11n)', 'roi_ms')}${row(`Classifier (${s.model})`, 'infer_ms')}${row('Grad-CAM evidence', 'cam_ms')}${row('Frame total', 'frame_ms')}</table>`;
+  }, 1000);
+});
+</script>
+</body>
+</html>

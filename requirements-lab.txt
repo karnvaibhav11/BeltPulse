@@ -1,0 +1,3 @@
+# Optional only; offline simulator has zero external Python dependencies.
+pymodbus==3.11.4
+pycomm3==1.2.14

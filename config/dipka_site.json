@@ -1,0 +1,137 @@
+{
+  "plant": "Dipka Expansion Project · New CHP (Silo 1 & 2)",
+  "sources": [
+    "Conveyor Belts Details Dipka Area.xlsx (belt lengths, speed, capacity, drives)",
+    "LIST OF CAMERA DIPKA CHP.pdf (26 cameras; 6 along P1/Q1/R1, 2 at P1/Q1/R1 drive head)",
+    "PLC DETAILS Dipka Area.pptx (Schneider Modicon Quantum hot-standby architecture)"
+  ],
+  "monitored_belt": "P1",
+  "zone_length_m": 180,
+  "fov_along_belt_m": 3.0,
+  "image_downstream": "left",
+  "cameras": [
+    {
+      "id": 1101,
+      "name": "CAM 11-1",
+      "location": "P1,Q1 & R1 ALONG THE BELT",
+      "belt": "P1",
+      "chainage_m": 270
+    },
+    {
+      "id": 1102,
+      "name": "CAM 11-2",
+      "location": "P1,Q1 & R1 ALONG THE BELT",
+      "belt": "P1",
+      "chainage_m": 630,
+      "footage": true
+    },
+    {
+      "id": 801,
+      "name": "CAM 8-1",
+      "location": "P1,Q1 & R1 DRIVE HEAD",
+      "belt": "P1",
+      "chainage_m": 1070
+    }
+  ],
+  "routes": [
+    {
+      "name": "Loading point to bunker",
+      "belts": [
+        [
+          "C1",
+          "C2",
+          "C3",
+          "C4"
+        ],
+        [
+          "P2",
+          "Q2",
+          "R2"
+        ],
+        [
+          "P1",
+          "Q1",
+          "R1"
+        ],
+        [
+          "B1",
+          "B2",
+          "B3"
+        ]
+      ]
+    },
+    {
+      "name": "Bunker to Silo 1",
+      "belts": [
+        [
+          "B12",
+          "B13"
+        ],
+        [
+          "B14",
+          "B15"
+        ]
+      ]
+    }
+  ],
+  "plc": {
+    "cpu": {
+      "model": "140 CPU 671 60",
+      "name": "Modicon Quantum Hot Standby (Unity)",
+      "software": "Unity Pro, firmware 7.0"
+    },
+    "modules": [
+      {
+        "model": "140 NOC 781 00",
+        "role": "Control network module · Modbus TCP & EtherNet/IP"
+      },
+      {
+        "model": "140 CRP 312 00",
+        "role": "Quantum Ethernet remote I/O head"
+      },
+      {
+        "model": "140 CPS 114 20",
+        "role": "Controller power supply"
+      },
+      {
+        "model": "TCSESM063F2CS1",
+        "role": "ConneXium dual-ring managed switch (fibre)"
+      },
+      {
+        "model": "BMX CRA 312 10",
+        "role": "X80 drop adapter at each remote I/O rack"
+      },
+      {
+        "model": "BMX DDI 3202K / DDO 3202K",
+        "role": "X80 32-ch digital input / output"
+      },
+      {
+        "model": "BMX AMI 0800 / AMO 0802",
+        "role": "X80 8-ch analog input / output"
+      },
+      {
+        "model": "TSX ETG 100",
+        "role": "ConneXium gateway (serial/analog data to CPU)"
+      }
+    ],
+    "drops": [
+      "6.6KV-SS1",
+      "6.6KV-SS2",
+      "6.6KV-SS3",
+      "6.6KV-SS4",
+      "3.3KV-SS1",
+      "3.3KV-SS2",
+      "3.3KV-SS3",
+      "3.3KV-SS4",
+      "SILO"
+    ]
+  },
+  "assumptions": [
+    "Camera-to-belt assignment and chainages are simulated; the camera list gives locations, not a verified belt mapping.",
+    "Recorded ConveyorGuard footage is replayed as if from CAM 11-2 on P1; the footage is not from Dipka.",
+    "Field of view (3 m along the belt) and travel direction (right to left in the image) are estimated from the footage, not calibrated.",
+    "Position after the object leaves the camera view is dead-reckoned at the rated 4 m/s belt speed; no tracking camera confirms it.",
+    "The PLC is BeltPulse's Modbus TCP loopback simulator emulating the advisory receiver; the Quantum architecture is shown for context only.",
+    "Each Start acts as an operator reset of the simulated SCADA latch so the alarm is raised afresh; the gateway journal and PLC sequence numbers continue."
+  ]
+}

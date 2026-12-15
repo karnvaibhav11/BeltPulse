@@ -1,0 +1,13 @@
+block,offset,words,direction,meaning
+EventIn,0,2,edge_to_plc,Sequence high and low
+EventIn,2,1,edge_to_plc,Anomaly code 1-7
+EventIn,3,1,edge_to_plc,Confidence permille 0-1000
+EventIn,4,1,edge_to_plc,Camera ID
+EventIn,5,1,edge_to_plc,Local frame age milliseconds
+EventIn,6,1,edge_to_plc,Schema version 1
+HealthIn,8,2,edge_to_plc,Heartbeat counter high and low
+HealthIn,10,1,edge_to_plc,Pipeline health 0/1
+Receipt,12,2,plc_to_edge,Processed sequence high and low
+Receipt,14,1,plc_to_edge,Result 0 none 1 accepted 2 rejected
+State,16,1,plc_to_edge,Latched anomaly bit mask
+State,17,1,plc_to_edge,AI health 0/1

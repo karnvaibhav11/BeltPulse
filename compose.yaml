@@ -1,0 +1,53 @@
+services:
+  beltguard:
+    build: .
+    init: true
+    environment:
+      BELTPULSE_RETURN_URL: "${BELTPULSE_RETURN_URL:-}"
+      BELTPULSE_AUTH_URL: "${BELTPULSE_AUTH_URL:-}"
+      BELTPULSE_PUBLIC_ORIGINS: "${BELTPULSE_PUBLIC_ORIGINS:-}"
+    ports:
+      - "127.0.0.1:8081:8081"
+    command:
+      - --bind
+      - 0.0.0.0
+      - --port
+      - "8081"
+      - --conveyorguard
+      - /assets
+      - --video
+      - /assets/replay.mp4
+      - --playback-video
+      - /assets/playback.mp4
+      - --start-frame
+      - "${BELTGUARD_START_FRAME:-0}"
+      - --evidence-dir
+      - /home/beltguard/evidence
+    volumes:
+      - evidence:/home/beltguard/evidence
+      - type: bind
+        source: "${BELTGUARD_MODELS_DIR:?Set BELTGUARD_MODELS_DIR in .env}"
+        target: /assets/models
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BELTGUARD_REPORTS_DIR:?Set BELTGUARD_REPORTS_DIR in .env}"
+        target: /assets/reports
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BELTGUARD_VIDEO:?Set BELTGUARD_VIDEO in .env}"
+        target: /assets/replay.mp4
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BELTGUARD_PLAYBACK_VIDEO:-${BELTGUARD_VIDEO}}"
+        target: /assets/playback.mp4
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  evidence:

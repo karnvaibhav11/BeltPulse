@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>Live detection · BeltGuard AI</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="assets/advait-mark.webp" type="image/webp">
+<link rel="stylesheet" href="assets/common.css">
+<script src="assets/common.js"></script>
+</head>
+<body>
+<main>
+  <div class="page-heading">
+    <div><div class="eyebrow">Dipka CHP / Conveyor P1</div><h1>Conveyor monitor</h1>
+      <p>Watch ConveyorGuard detect foreign material and follow the simulated alarm response.</p></div>
+    <div class="actions"><label class="small muted" for="speed">Speed</label>
+      <select id="speed" aria-label="Replay speed"><option value="0.25">0.25×</option><option value="0.5" selected>0.5×</option>
+        <option value="0.75">0.75×</option><option value="1">1× (original)</option></select>
+      <button class="primary" id="start" disabled>Start replay</button>
+      <button id="stop" disabled>Stop replay</button><a class="button" href="api/report" download>Export report</a></div>
+  </div>
+  <div class="banner" id="banner"></div>
+  <p class="note">Each box is an object the trained classifier flags on its own: colour-novel regions are pasted onto a clean
+    belt frame and re-scored. The video is shown 0.6 s behind the analysis so each box matches the frame on screen. Material
+    subtype is not classified, and the object counts are not validated against ground truth.</p>
+
+  <div class="grid live">
+    <section class="panel">
+      <h2>Camera feed <span id="cam" class="r muted"></span></h2>
+      <div class="video"><img id="video" alt="Annotated CCTV frame" hidden>
+        <video id="recording" muted playsinline preload="auto" aria-label="Original CCTV recording" hidden></video>
+        <canvas id="overlay" aria-hidden="true" hidden></canvas><div class="hud" id="hud"></div>
+        <div class="empty" id="empty">Select Start replay to begin</div></div>
+      <p id="camera-source" class="camera-meta small" style="margin:10px 0 0"></p>
+      <div class="video-label"><b>Frame anomaly score</b><span class="big" id="score">—</span>
+        <span class="small muted" id="scoremeta"></span></div>
+    </section>
+
+    <aside class="grid" aria-label="Incident details">
+      <section class="panel"><h2>Operator response</h2><div id="response"></div></section>
+      <div class="panel">
+        <h2>Tracked objects <span class="r chip" id="trackstate">—</span></h2>
+        <dl class="kv" id="position"></dl>
+      </div>
+    </aside>
+  </div>
+
+  <section class="panel"><h2>Sequential anomaly evidence <span class="r muted" id="evmeta"></span></h2><div id="evidence" class="evidence-feed"></div></section>
+  <section class="panel"><h2>Conveyor position <span class="r muted">Camera and position mapped to Dipka P1</span></h2><div class="diagram" id="strip"></div></section>
+
+  <details class="panel"><summary>Alarm event history</summary><div id="log"></div></details>
+  <details class="panel"><summary>Detection and PLC timing</summary>
+    <div class="grid g2"><dl class="kv" id="flow"></dl><div><h2>Latency breakdown <span class="r" id="total"></span></h2><div id="latency"></div></div></div>
+  </details>
+  <details class="panel"><summary>Frame score history</summary>
+    <p class="small">Log scale · Alarm threshold: <span id="ton"></span> · Clear threshold: <span id="toff"></span></p>
+    <canvas class="timeline" id="timeline" height="150"></canvas>
+  </details>
+  <details class="panel note"><summary>Simulation assumptions</summary><div id="assume"></div></details>
+</main>
+<script>
+header('/');
+let site, videoSource, pending = false, currentState, recordingRun;
+const SCORE_MIN = 1e-4;
+const renderResponse = operatorResponse(refresh);
+
+function drawTimeline(s) {
+  if (!$('#timeline').clientWidth) return;
+  const c = $('#timeline'), w = c.width = c.clientWidth * devicePixelRatio, h = c.height = 150 * devicePixelRatio, x = c.getContext('2d');
+  x.clearRect(0, 0, w, h);
+  const pts = s.timeline, Y = v => h - 18 * devicePixelRatio - (h - 26 * devicePixelRatio) * (Math.log10(Math.max(v, SCORE_MIN)) + 4) / 4;
+  x.font = `${10 * devicePixelRatio}px system-ui`; x.fillStyle = P.muted;
+  [1, 1e-1, 1e-2, 1e-3, 1e-4].forEach(v => { x.fillText(v >= 0.01 ? v : v.toExponential(0), 2, Y(v) + 3); x.fillRect(40 * devicePixelRatio, Y(v), w, 1); });
+  const line = (v, col) => { x.strokeStyle = col; x.setLineDash([6, 4]); x.beginPath(); x.moveTo(40 * devicePixelRatio, Y(v)); x.lineTo(w, Y(v)); x.stroke(); x.setLineDash([]); };
+  line(s.threshold, P.alarm); if (s.threshold_off) line(s.threshold_off, P.warn);
+  if (pts.length < 2) return;
+  const t0 = pts[0][0], t1 = Math.max(pts[pts.length - 1][0], t0 + 1), X = t => 40 * devicePixelRatio + (w - 44 * devicePixelRatio) * (t - t0) / (t1 - t0);
+  x.fillStyle = P.alarmFill;
+  pts.forEach((p, i) => { if (p[2] && pts[i + 1]) x.fillRect(X(p[0]), 0, X(pts[i + 1][0]) - X(p[0]) + 1, h - 18 * devicePixelRatio); });
+  x.strokeStyle = P.signal; x.lineWidth = 1.5 * devicePixelRatio; x.beginPath();
+  pts.forEach((p, i) => i ? x.lineTo(X(p[0]), Y(p[1])) : x.moveTo(X(p[0]), Y(p[1]))); x.stroke();
+  x.fillStyle = P.muted; x.fillText(`t = ${t0.toFixed(1)} s`, 42 * devicePixelRatio, h - 4 * devicePixelRatio);
+  x.fillText(`${t1.toFixed(1)} s (stream time)`, w - 120 * devicePixelRatio, h - 4 * devicePixelRatio);
+}
+
+function render(s) {
+  currentState = s;
+  chips(s);
+  renderResponse(s);
+  const f = s.frame, ev = s.incident || s.latest, tr = s.track, alarm = s.scada.mask & 1,
+    acked = !!s.alarm_ack_utc, removed = !!ev?.removed_utc;
+  const running = ['running', 'loading'].includes(s.status);
+  $('#start').disabled = pending || running;
+  $('#speed').disabled = pending || running;
+  $('#stop').disabled = pending || !running;
+  renderVideo(s);
+  $('#cam').textContent = `${s.camera.name} · Ch ${s.camera.chainage_m} m`;
+  $('#camera-source').textContent = s.source;
+  $('#hud').innerHTML = f ? `<span>Last analyzed frame</span><span>${num(f.seconds, 2)} s</span><span>Frame ${f.index}</span>` : '';
+  $('#ton').textContent = num(s.threshold, 4); $('#toff').textContent = num(s.threshold_off, 4);
+  drawTimeline(s);
+  $('#score').textContent = f ? num(f.score, 4) : '—';
+  $('#score').className = 'big ' + (f && f.active ? 'bad' : f && f.score >= s.threshold ? 'warn' : 'ok');
+  $('#scoremeta').textContent = f ? `${s.anomaly_count} registered anomalies · ${s.telemetry.frames_scored} frames scored${s.playback?.enabled ? ' · real-time sampling; frames may be skipped' : f.total_frames ? ' / ' + f.total_frames : ''}${s.status !== 'running' ? ' · Last analyzed frame' : ''}` : 'No frames scored';
+
+  // Every unresolved anomaly stays on the belt (measured in view, dead-reckoned after) until it is removed.
+  const tracks = s.tracks || [];
+  $('#trackstate').textContent = `${tracks.length} on belt`;
+  $('#trackstate').className = 'r chip ' + (tracks.length ? 'warn' : 'ok');
+  $('#position').innerHTML = tracks.length ? tracks.map(t => `
+    <dt>${esc(t.anomaly_id)}</dt><dd>${esc(t.state)} · Ch ${num(t.current_m)} m · ${esc(t.zone)} · ${t.to_head_m > 0 ? `${num(t.to_head_m)} m (${num(t.eta_head_s)} s) to head` : 'at head'}</dd>`).join('')
+    : '<dt>Status</dt><dd class="muted">No unresolved anomaly on the belt; saved evidence remains below.</dd>';
+
+  $('#flow').innerHTML = ev ? `
+    <dt>ConveyorGuard event</dt><dd>#${ev.event_id} · run ${ev.run} · ${time(ev.utc)} UTC</dd>
+    <dt>Score at raise</dt><dd>${num(ev.score, 4)} (≥ ${num(s.threshold, 4)})</dd>
+    <dt>PLC sequence</dt><dd>${ev.receipt ? ev.receipt.seq : '—'} · <span class="${ev.receipt && ev.receipt.status === 'ACCEPTED' ? 'ok' : 'bad'}">${ev.receipt ? ev.receipt.status : esc(ev.error)}</span></dd>
+    <dt>SCADA tag</dt><dd>P1.AI.FM_ALM = ${alarm ? '<b class="bad">1 (ALARM)</b>' : '0'} · mask 0x${s.scada.mask.toString(16)}</dd>
+    <dt>Frame → SCADA</dt><dd class="info">${ms(ev.total_ms)}</dd>
+    <dt>Operator ACK</dt><dd>${ev.ack_utc ? time(ev.ack_utc) + ' UTC' : alarm ? '<span class="bad">pending</span>' : '—'}</dd>` : '<dt>Status</dt><dd>Waiting for first alarm</dd>';
+
+  const b = $('#banner');
+  b.className = 'banner ' + (alarm ? (acked ? 'acked' : 'alarm') : removed ? 'resolved' : '');
+  b.innerHTML = alarm && ev ? `<div><div class="t">${acked ? 'Alarm acknowledged · awaiting removal' : 'Foreign material detected'}</div>
+      <div class="s">Conveyor ${s.belt}${ev.position ? ` · Zone ${ev.position.zone} · ${num(ev.position.chainage_m, 1)} m from belt tail` : ''} · Score ${num(ev.score, 4)} · SCADA notified in ${ms(ev.total_ms)}</div></div>`
+    : removed ? `<div><div class="t ok">Removal confirmed · alarm cleared</div><div class="s">Tracking ended for event #${ev.event_id}. The recorded video does not show the simulated removal.</div></div>`
+    : `<div><div class="t">${s.status === 'error' ? 'Replay error' : 'No active foreign-material alarm'}</div><div class="s">${esc(s.message)}</div></div>`;
+
+  if (site) $('#strip').innerHTML = beltStrip(site, {...s, tracks});
+  renderEvidenceFeed($('#evidence'), s.events);
+  $('#evmeta').textContent = `${s.anomaly_count} this replay · ${s.events.length} saved in this session`;
+  $('#latency').innerHTML = latency(ev);
+  $('#total').innerHTML = ev ? `frame → SCADA <b class="info">${ms(ev.total_ms)}</b> · budget ${s.budget_total_ms} ms` : '';
+  $('#log').innerHTML = table([
+    {t: 'Event', f: r => `#${r.event_id} <span class="muted small">run ${r.run}</span>`},
+    {t: 'UTC', f: r => time(r.utc)},
+    {t: 'Evidence', f: r => r.evidence.includes('snapshot') ? `<img class="thumb" src="api/evidence/${r.key}/snapshot.jpg" onclick="zoom(this.src)">` : '—'},
+    {t: 'Score', n: 1, f: r => num(r.score, 4)}, {t: 'Peak', n: 1, f: r => num(r.peak, 4)},
+    {t: 'Detected at', f: r => r.position ? `Ch ${num(r.position.chainage_m, 1)} m · ${r.position.zone}` : '—'},
+    {t: 'Model stream time', f: r => r.raised_s != null ? `${num(r.raised_s, 2)} s → ${r.cleared_s != null ? num(r.cleared_s, 2) + ' s' : 'not cleared'}` : '—'},
+    {t: 'ACK UTC', f: r => time(r.ack_utc)}, {t: 'Removed UTC', f: r => time(r.removed_utc)},
+    {t: 'PLC seq', n: 1, f: r => r.receipt ? r.receipt.seq : '—'},
+    {t: 'Receipt', f: r => r.receipt ? `<span class="${r.receipt.status === 'ACCEPTED' ? 'ok' : 'bad'}">${r.receipt.status}</span>` : `<span class="bad">${esc(r.error)}</span>`},
+    {t: 'Frame → SCADA', n: 1, f: r => ms(r.total_ms)},
+  ], s.events);
+}
+
+// The video is shown `lookahead` seconds behind the analysis, so each track's timestamped box trail already
+// covers the frame on screen. Interpolate it at the video's current time; never bridge long gaps.
+function boxAt(trail, t) {
+  if (!trail?.length || t < trail[0][0] - .03) return null;
+  const last = trail[trail.length - 1];
+  if (t >= last[0]) return t - last[0] <= .08 ? last.slice(1) : null;
+  for (let i = trail.length - 2; i >= 0; i--) {
+    const a = trail[i], b = trail[i + 1];
+    if (t >= a[0]) {
+      if (b[0] - a[0] > .3) return null;
+      const f = (t - a[0]) / (b[0] - a[0]);
+      return a.slice(1).map((v, k) => v + (b[k + 1] - v) * f);
+    }
+  }
+  return null;
+}
+
+function visibleTracks(s) {
+  if (!s.playback?.enabled) return s.tracks || [];
+  const video = $('#recording');
+  if (!['running', 'finished'].includes(s.status) || video.paused || video.seeking) return [];
+  return (s.tracks || []).flatMap(t => {
+    const bbox = boxAt(t.trail, video.currentTime);
+    return bbox ? [{...t, bbox}] : [];
+  });
+}
+
+function drawOverlay() {
+  const canvas = $('#overlay'), video = $('#recording'), s = currentState;
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.clientWidth * devicePixelRatio;
+  canvas.height = canvas.clientHeight * devicePixelRatio;
+  if (s?.playback?.enabled && s.frame && video.videoWidth && video.videoHeight) {
+    const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+    const ox = (canvas.width - video.videoWidth * scale) / 2, oy = (canvas.height - video.videoHeight * scale) / 2;
+    ctx.strokeStyle = P.alarm; ctx.fillStyle = P.alarm; ctx.lineWidth = 2 * devicePixelRatio;
+    ctx.font = `${12 * devicePixelRatio}px system-ui`;
+    visibleTracks(s).forEach(t => {
+      const [x1, y1, x2, y2] = t.bbox, x = ox + x1 * scale, y = oy + y1 * scale;
+      ctx.strokeRect(x, y, (x2 - x1) * scale, (y2 - y1) * scale);
+      ctx.fillText(`${t.anomaly_id}${t.localization === 'verified_object' ? '' : ' · attention'}`, x, Math.max(12 * devicePixelRatio, y - 4));
+    });
+  }
+  requestAnimationFrame(drawOverlay);
+}
+requestAnimationFrame(drawOverlay);
+
+function renderVideo(s) {
+  const v = $('#video'), empty = $('#empty');
+  const recording = $('#recording'), canvas = $('#overlay');
+  if (s.playback?.enabled) {
+    v.hidden = true;
+    const available = s.playback.position != null;
+    empty.hidden = available;
+    empty.textContent = s.message;
+    recording.hidden = canvas.hidden = !available;
+    if (!available) return;
+    if (recordingRun !== s.run) {
+      recordingRun = s.run;
+      recording.src = `api/recording.mp4?run=${s.run}`;
+    }
+    // The video trails the analysis clock by the lookahead; hold the first frame until that gap has elapsed.
+    const target = s.playback.position - (s.playback.lookahead || 0), begin = s.playback.start || 0;
+    if (s.status === 'running' && target < begin) {
+      if (recording.readyState >= 1) {
+        recording.pause();
+        if (Math.abs(recording.currentTime - begin) > .05) recording.currentTime = begin;
+      }
+      return;
+    }
+    if (recording.playbackRate !== (s.playback.rate || 1)) recording.playbackRate = s.playback.rate || 1;
+    if (recording.readyState >= 1 && Math.abs(recording.currentTime - target) > .3) {
+      recording.currentTime = target;
+    }
+    if (s.status === 'running' && recording.paused && !recording.ended) {
+      recording.play().catch(e => { empty.hidden = false; empty.textContent = `Playback error: ${e.message}`; });
+    } else if (!['running', 'finished'].includes(s.status) && !recording.paused) {
+      recording.pause();
+    }
+    return;
+  }
+  recording.hidden = canvas.hidden = true;
+  recording.pause();
+  const live = s.status === 'running' && document.readyState === 'complete';
+  const src = s.video_seq ? (live ? `api/video.mjpg?run=${s.run}` : `api/frame.jpg?seq=${s.video_seq}`) : '';
+  empty.hidden = !!src;
+  empty.textContent = s.message;
+  v.hidden = !src;
+  if (src === videoSource) return;
+  videoSource = src;
+  if (src) v.src = src;
+  else v.removeAttribute('src');
+}
+async function refresh() { render(await api('/api/state')); }
+$('#video').onerror = () => { videoSource = null; };
+async function replayAction(path, body = {}) {
+  pending = true;
+  $('#start').disabled = $('#stop').disabled = true;
+  try {
+    await api(path, body);
+    pending = false;
+    await refresh();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    pending = false;
+  }
+}
+$('#start').onclick = () => replayAction('/api/start', {speed: Number($('#speed').value)});
+$('#stop').onclick = () => replayAction('/api/stop');
+(async () => {
+  site = await api('/api/site');
+  $('#assume').innerHTML = '<ul>' + site.assumptions.map(a => `<li>${esc(a)}</li>`).join('') + '</ul>';
+  poll(refresh, 200);
+})();
+</script>
+</body>
+</html>

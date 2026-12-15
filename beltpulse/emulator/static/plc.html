@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>PLC / SCADA · BeltGuard AI</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="assets/advait-mark.webp" type="image/webp">
+<link rel="stylesheet" href="assets/common.css">
+<script src="assets/common.js"></script>
+</head>
+<body>
+<main>
+  <div class="page-heading"><div><div class="eyebrow">Dipka CHP / Loopback Modbus TCP</div>
+    <h1>PLC / SCADA integration</h1><p>Follow the model alarm from the CCTV camera to the simulated controller and SCADA.</p></div></div>
+  <div class="banner" id="banner"></div>
+  <section class="panel"><h2>Conveyor P1 <span class="r muted">Estimated CCTV location and belt zones</span></h2><div class="diagram" id="strip"></div></section>
+  <div class="grid live">
+    <section class="panel"><h2>SCADA alarm summary</h2><div id="alarms"></div></section>
+    <section class="panel"><h2>Operator response</h2><div id="response"></div></section>
+  </div>
+  <section class="panel"><h2>Alarm signal path</h2><p class="small">Solid links run in the simulator. Dashed links show site hardware for context.</p><div class="diagram dark" id="arch"></div></section>
+  <details class="panel"><summary>PLC registers and Modbus trace</summary><div class="grid g2">
+    <div><h2>P1 holding registers <span class="r muted" id="regmeta"></span></h2><div id="regs"></div></div>
+    <div><h2>Latest alarm trace <span class="r muted" id="tracemeta"></span></h2><div class="trace" id="trace"></div></div>
+  </div></details>
+  <details class="panel"><summary>Gateway journal and reconciliation</summary>
+    <div class="actions"><button id="reconcile">Check pending receipt</button></div><div id="journal"></div>
+  </details>
+  <details class="panel"><summary>Dipka conveyor routes and PLC hardware</summary>
+    <h2 id="plant"></h2><div class="diagram dark" id="mimic"></div><div class="grid g2"><div id="hw"></div><div id="drops"></div></div>
+  </details>
+  <details class="panel note"><summary>Simulation assumptions</summary><div id="assume"></div></details>
+</main>
+<script>
+header('/plc');
+const KINDS = ['', 'FOREIGN_MATERIAL', 'OVERSIZED_MATERIAL', 'BELT_SWAY', 'BELT_SLIP', 'BELT_RIP', 'SPILLAGE', 'ABNORMAL_LOADING'];
+let site;
+const renderResponse = operatorResponse(refresh);
+
+function mimic(s) {
+  const alarm = s.scada.mask & 1, W = 1200, bw = 150, gap = 46;
+  let y = 10, g = '';
+  site.routes.forEach(r => {
+    const rows = Math.max(...r.stages.map(st => st.length)), h = rows * 34 + 30;
+    g += `<text x="0" y="${y + 14}" fill="${P.muted}" font-size="12" font-weight="600">${esc(r.name)}</text>`;
+    r.stages.forEach((st, i) => {
+      const x = 10 + i * (bw + gap);
+      if (i) g += `<path d="M${x - gap + 4} ${y + 22 + rows * 17}h${gap - 12}" stroke="${P.linkOff}" stroke-width="3" marker-end="url(#fl)"/>`;
+      st.forEach((b, j) => {
+        const hot = b.id === s.belt, by = y + 22 + j * 34, col = hot ? (alarm ? P.alarm : P.signal) : P.linkOff;
+        g += `<g><rect x="${x}" y="${by}" width="${bw}" height="28" rx="5" fill="${hot && alarm ? P.nodeBgAlarm : P.nodeBg}" stroke="${col}" stroke-width="${hot ? 2.5 : 1}">${hot && alarm ? '<animate attributeName="stroke-opacity" values="1;.3;1" dur="1s" repeatCount="indefinite"/>' : ''}</rect>
+          <rect x="${x + 6}" y="${by + 9}" width="10" height="10" rx="5" fill="${hot ? (alarm ? P.alarm : P.ok) : P.ok}"/>
+          <text x="${x + 22}" y="${by + 13}" fill="${hot ? P.strong : P.soft}" font-size="12" font-weight="700">${esc(b.id)}</text>
+          <text x="${x + 22}" y="${by + 24}" fill="${P.muted}" font-size="9">${b.length_xlsx_m} m · ${b.speed_mps} m/s · ${b.capacity_tph} TPH</text>
+          ${hot && alarm ? `<text x="${x + bw - 6}" y="${by + 18}" text-anchor="end" fill="${P.alarmSoft}" font-size="10" font-weight="700">FM ALM</text>` : ''}</g>`;
+      });
+    });
+    y += h + 8;
+  });
+  return `<svg viewBox="0 0 ${W} ${y}" width="100%"><defs><marker id="fl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="${P.linkOff}"/></marker></defs>${g}</svg>`;
+}
+
+function arch(s) {
+  const ev = s.latest, st = ev ? ev.stages : [], v = i => st[i] ? ms(st[i].ms) : '—';
+  const nodes = [
+    [20, 40, 'CCTV', `${s.camera.name} · ID ${s.camera.id}`, 'IP camera / recording', 1],
+    [210, 40, 'ConveyorGuard AI', `${s.model} + YOLO11n ROI`, 'GPU edge inference', 1],
+    [400, 40, 'BeltPulse gateway', 'validate · journal · seq', 'exactly-once delivery', 1],
+    [590, 40, '140 NOC 781 00', 'Modbus TCP server', 'control network module', 1],
+    [780, 40, '140 CPU 671 60', 'HSBY pair · AI mailbox', 'latch · receipt · watchdog', 1],
+    [970, 40, 'SCADA / HMI', 'P1.AI.FM_ALM', 'alarm summary · ACK', 1],
+    [780, 190, '140 CRP 312 00', 'Ethernet RIO head', 'context only', 0],
+    [590, 190, 'ConneXium ring', 'TCSESM063F2CS1 fibre', 'context only', 0],
+    [400, 190, 'X80 drops (9)', 'BMX CRA 312 10 + I/O', 'context only · no AI writes', 0],
+  ];
+  let g = '';
+  const link = (x1, y1, x2, y2, t, sim = 1) => g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${sim ? P.signal : P.linkOff}" stroke-width="2" ${sim ? '' : 'stroke-dasharray="5 4"'} marker-end="url(#a2)"/>
+    <text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 7}" text-anchor="middle" fill="${sim ? P.labA : P.muted}" font-size="11" font-weight="700">${t}</text>`;
+  const roiInfer = st[0] && st[1] ? ms((st[0].ms || 0) + (st[1].ms || 0)) : '—';
+  link(180, 80, 208, 80, ''); link(370, 80, 398, 80, ''); link(560, 80, 588, 80, ''); link(750, 80, 778, 80, ''); link(940, 80, 968, 80, '');
+  link(860, 122, 860, 188, '', 0); link(778, 230, 752, 230, '', 0); link(588, 230, 562, 230, '', 0);
+  nodes.forEach(([x, y, t, a, b, sim]) => g += `<g><rect x="${x}" y="${y}" width="160" height="82" rx="8" fill="${sim ? P.nodeBg : P.nodeBgDim}" stroke="${sim ? P.signal : P.linkOff}" ${sim ? '' : 'stroke-dasharray="5 4"'}/>
+    <text x="${x + 80}" y="${y + 24}" text-anchor="middle" fill="${P.strong}" font-size="13" font-weight="700">${esc(t)}</text>
+    <text x="${x + 80}" y="${y + 44}" text-anchor="middle" fill="${P.soft2}" font-size="11">${esc(a)}</text>
+    <text x="${x + 80}" y="${y + 62}" text-anchor="middle" fill="${P.muted}" font-size="10">${esc(b)}</text></g>`);
+  const lab = (x, y, t, c = P.labA) => g += `<text x="${x}" y="${y}" text-anchor="middle" fill="${c}" font-size="11" font-weight="700">${t}</text>`;
+  lab(194, 145, 'frame'); lab(290, 145, `ROI + classify ${roiInfer}`); lab(290, 160, `debounce ${v(2)}`, P.soft2);
+  lab(480, 145, `FC16 write ${v(3)}`, P.labB); lab(670, 145, 'Modbus TCP :502', P.soft2);
+  lab(860, 145, `latch + receipt ${v(4)}`, P.labB); lab(1050, 145, `FC03 readback ${v(5)}`, P.labC);
+  lab(600, 18, ev ? `Frame → SCADA alarm: ${ms(ev.total_ms)} (budget ${s.budget_total_ms} ms incl. 120 ms capture)` : 'Waiting for the first alarm', ev ? P.strong : P.muted);
+  return `<svg viewBox="0 0 1150 290" width="100%"><defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${P.signal}"/></marker></defs>${g}</svg>`;
+}
+
+function decode(r) {
+  const v = r.value;
+  if (r.name === 'Anomaly code') return KINDS[v] || (v ? '?' : '—');
+  if (r.name === 'Confidence ‰') return `score ${(v / 1000).toFixed(3)}`;
+  if (r.name === 'Result') return ['none', 'ACCEPTED', 'REJECTED'][v] || v;
+  if (r.name === 'Latched alarm mask') return v ? KINDS.filter((k, i) => i && v & (1 << (i - 1))).join(', ') : 'none';
+  if (r.name === 'AI health' || r.name === 'Pipeline health') return v ? 'HEALTHY' : 'NOT HEALTHY';
+  if (r.name === 'Frame age ms') return `${v} ms`;
+  return '';
+}
+
+function render(s) {
+  chips(s);
+  renderResponse(s);
+  const ev = s.incident, latest = s.latest, alarm = s.scada.mask & 1, acked = !!s.alarm_ack_utc, tr = s.track;
+  $('#banner').className = 'banner ' + (alarm ? (acked ? 'acked' : 'alarm') : ev?.removed_utc ? 'resolved' : '');
+  $('#banner').innerHTML = alarm && ev ? `<div><div class="t">${acked ? 'Alarm acknowledged · awaiting removal' : 'SCADA received a foreign-material alarm'}</div>
+    <div class="s">PLC sequence ${ev.receipt?.seq} accepted · Frame to SCADA ${ms(ev.total_ms)}${tr ? ` · Current position ${num(tr.current_m, 1)} m, ${tr.zone}` : ''}</div></div>`
+    : ev?.removed_utc ? `<div><div class="t ok">SCADA alarm cleared</div><div class="s">Event #${ev.event_id} · Operator confirmed removal at ${time(ev.removed_utc)} UTC.</div></div>`
+    : `<div><div class="t">No active alarm on ${s.belt}</div><div class="s">${esc(s.message)}</div></div>`;
+  $('#mimic').innerHTML = mimic(s);
+  $('#strip').innerHTML = beltStrip(site, s);
+  $('#arch').innerHTML = arch(s);
+  const rows = [
+    {tag: `${s.belt}.AI.FM_ALM`, desc: `Foreign material · ${s.camera.name}${ev && ev.position ? ` · Ch ${num(ev.position.chainage_m, 1)} m ${ev.position.zone}` : ''}`,
+      state: alarm ? (acked ? 'ACK' : 'ACTIVE') : ev?.removed_utc ? 'CLEARED' : 'NORMAL',
+      t: time(ev?.utc), ack: time(ev?.ack_utc), removed: time(ev?.removed_utc), pr: 'HIGH'},
+    {tag: `${s.belt}.AI.HEALTH`, desc: 'ConveyorGuard heartbeat watchdog', state: s.scada.healthy ? 'NORMAL' : 'FAULT', t: '—', ack: '—', pr: 'MED'},
+  ];
+  $('#alarms').innerHTML = table([{t: 'Tag', f: r => `<code>${r.tag}</code>`}, {t: 'Description', k: 'desc'},
+    {t: 'State', f: r => `<span class="chip ${r.state === 'ACTIVE' || r.state === 'FAULT' ? 'bad' : r.state === 'ACK' ? 'warn' : 'ok'}">${r.state}</span>`},
+    {t: 'Priority', k: 'pr'}, {t: 'Raised UTC', k: 't'}, {t: 'ACK UTC', k: 'ack'}, {t: 'Removed UTC', k: 'removed'}], rows) +
+    `<div class="small muted" style="margin-top:8px">Read independently by the SCADA client over Modbus FC03 · receipt ${JSON.stringify(s.scada.receipt)} · advisory alarm, no trip / interlock</div>`;
+  $('#regmeta').textContent = `base offset ${s.registers.base} · heartbeat ${s.registers.heartbeat}`;
+  $('#regs').innerHTML = table([{t: 'Block', k: 'block'}, {t: 'Address', f: r => `<code>4${String(r.address + 1).padStart(4, '0')}</code>`},
+    {t: 'Signal', k: 'name'}, {t: 'Raw', n: 1, f: r => r.value}, {t: 'Decoded', f: r => esc(decode(r))}], s.registers.rows);
+  $('#tracemeta').textContent = latest ? `event #${latest.event_id} · ${latest.trace.length} frames` : '';
+  $('#trace').innerHTML = wire(latest?.trace);
+  $('#journal').innerHTML = table([{t: 'Seq', n: 1, k: 'seq'}, {t: 'Kind', k: 'kind'}, {t: 'Conf', n: 1, f: r => num(r.confidence, 4)},
+    {t: 'Source', k: 'source'}, {t: 'Status', f: r => `<span class="${r.status === 'ACCEPTED' ? 'ok' : 'bad'}">${r.status}</span>`},
+    {t: 'Capture → receipt', n: 1, f: r => r.latency_ms != null ? r.latency_ms + ' ms' : '—'}, {t: 'Created UTC', f: r => esc((r.created_at || '').slice(11))}], s.journal);
+}
+
+async function refresh() { render(await api('/api/state')); }
+$('#reconcile').onclick = () => api('/api/reconcile', {}).then(r => { alert('Reconcile: ' + r.status); refresh(); }).catch(e => alert(e.message));
+gated('PLC / SCADA', async () => {
+  site = await api('/api/site');
+  $('#plant').textContent = site.plant;
+  $('#hw').innerHTML = `<dl class="kv"><dt>CPU</dt><dd>${esc(site.plc.cpu.model)} · ${esc(site.plc.cpu.name)}</dd><dt>Software</dt><dd>${esc(site.plc.cpu.software)}</dd></dl>` +
+    table([{t: 'Module', f: r => `<code>${esc(r.model)}</code>`}, {t: 'Role', k: 'role'}], site.plc.modules);
+  $('#drops').innerHTML = `<div class="small muted" style="margin-bottom:6px">Remote I/O drops on the fibre ring (OFC layout)</div>` +
+    site.plc.drops.map(d => `<span class="chip" style="display:inline-block;margin:3px">${esc(d)}</span>`).join('') +
+    `<div class="small muted" style="margin-top:10px">The AI mailbox lives in the CPU application only; BeltPulse never writes to drop I/O, motor or safety tags.</div>`;
+  $('#assume').innerHTML = '<ul>' + site.assumptions.map(a => `<li>${esc(a)}</li>`).join('') + '</ul>';
+  poll(refresh, 500);
+});
+</script>
+</body>
+</html>
