@@ -54,7 +54,7 @@ class MasterTests(unittest.TestCase):
         self.master.worker.join()
         state = self.master.snapshot()
         self.assertEqual((state['scada']['mask'], state['latest'], state['alarm_ack_utc']), (0, None, None))
-        self.assertEqual(len(state['events']), 1)
+        self.assertEqual(state['events'], [])  # a new replay starts with a clean dashboard
 
     def test_operator_confirms_removal_after_ack_without_losing_evidence(self):
         self.master.observe(self.frame(False), b'jpeg')
@@ -106,6 +106,25 @@ class MasterTests(unittest.TestCase):
                 ids.append(self.master.register_anomaly({**track}, {**meta, 'video_id': 'v'}, time.monotonic_ns(),
                                                         TIMING)['anomaly_id'])
         self.assertEqual(ids, ['ANM-001', 'ANM-002', 'ANM-001', 'ANM-002'])
+
+    def test_clear_wipes_finished_results_but_never_reuses_saved_evidence_keys(self):
+        self.master.mark_camera(True)
+        with tempfile.TemporaryDirectory() as directory:
+            self.master.evidence_dir = Path(directory)
+            meta = {**self.frame(True, 5), 'video_id': 'v'}
+            track = {'tracking_id': 1, 'bbox': [100, 200, 140, 240], 'score': .9, 'frame': 5,
+                     'seconds': meta['seconds'], 'observed': True, 'tracking_status': 'tracking'}
+            self.master.run_number = 1
+            event = self.master.register_anomaly(track, meta, time.monotonic_ns(), TIMING)
+            self.master.attach_evidence(event, {'snapshot': b'one'})
+            self.assertEqual(self.master.clear(), {'status': 'CLEARED'})
+            state = self.master.snapshot()
+            self.assertEqual((state['events'], state['anomaly_count'], state['frame'], state['scada']['mask']), ([], 0, None, 0))
+            self.assertIsNone(self.master.evidence_image('1-1', 'snapshot'))
+            self.assertTrue((Path(directory) / '1-1.json').exists())  # saved evidence is untouched
+            self.master.run_number = 2
+            second = self.master.register_anomaly(track, meta, time.monotonic_ns(), TIMING)
+            self.assertEqual((second['key'], second['anomaly_id']), ('2-1', 'ANM-001'))
 
     def test_slowed_playback_slows_the_clock_and_belt_dead_reckoning(self):
         for speed in (0, 1.5, True, 'fast'):

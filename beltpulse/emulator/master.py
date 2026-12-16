@@ -111,6 +111,28 @@ class Master(ScadaSimulator):
         super().close()
 
     # ---- run lifecycle ----------------------------------------------------------------------------------
+    def _clear_results(self):
+        """Forget earlier results so the dashboard starts clean. Saved evidence files stay on disk; run numbers (and so
+        event keys and filenames) keep counting up, so nothing already saved is ever overwritten."""
+        self._reset()
+        self.events, self.evidence = [], {}
+        with self.video:
+            self.jpeg = None
+        # Demo-only: a new replay starts from a clear SCADA picture, like an operator reset after inspection.
+        plc = self.runtime.modbus_plc
+        with plc.lock:
+            plc.rows[self.belt]['mask'] = 0
+        self.acks.discard((self.belt, KIND.name))
+
+    def clear(self):
+        """Wipe the on-screen results of finished runs (for example when the dashboard is reopened for a demo)."""
+        with self.lock:
+            if self.worker and self.worker.is_alive():
+                raise ValueError('A replay is running; stop it before clearing the results')
+            self._clear_results()
+            self.status, self.message = 'idle', 'Select Start replay to begin scoring CCTV frames'
+            return {'status': 'CLEARED'}
+
     def start(self, speed=None):
         with self.lock:
             if self.worker and self.worker.is_alive():
@@ -123,14 +145,7 @@ class Master(ScadaSimulator):
                 raise RuntimeError('No ConveyorGuard source configured')
             self.stop_event.clear()
             self.run_number += 1
-            self._reset()
-            with self.video:
-                self.jpeg = None
-            # Demo-only: a new replay starts from a clear SCADA picture, like an operator reset after inspection.
-            plc = self.runtime.modbus_plc
-            with plc.lock:
-                plc.rows[self.belt]['mask'] = 0
-            self.acks.discard((self.belt, KIND.name))
+            self._clear_results()
             self.status, self.message = 'loading', 'Opening CCTV source'
             self.worker = threading.Thread(target=self._work, args=(self.runner,), daemon=True)
             self.worker.start()

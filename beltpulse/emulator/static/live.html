@@ -237,7 +237,22 @@ function renderVideo(s) {
   if (src) v.src = src;
   else v.removeAttribute('src');
 }
-async function refresh() { render(await api('/api/state')); }
+// A refresh or a new visit starts from a clean screen: results of finished replays are wiped (saved evidence files
+// stay on disk). A replay that is still running keeps its results.
+let fresh = true;
+async function refresh() {
+  let state = await api('/api/state');
+  if (fresh) {
+    fresh = false;
+    if (!['running', 'loading'].includes(state.status) && (state.events.length || state.frame)) {
+      try {
+        await api('/api/clear', {});
+        state = await api('/api/state');
+      } catch { /* a replay started meanwhile: show it as it is */ }
+    }
+  }
+  render(state);
+}
 $('#video').onerror = () => { videoSource = null; };
 async function replayAction(path, body = {}) {
   pending = true;

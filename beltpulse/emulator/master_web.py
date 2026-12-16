@@ -225,6 +225,8 @@ def create_server(master, port=8081, figures=None, *, bind='127.0.0.1', return_u
                 if self.path == '/api/start':
                     master.start(body.get('speed'))
                     return self.obj(202, {'status': 'STARTING'})
+                if self.path == '/api/clear':
+                    return self.obj(200, master.clear())
                 if self.path == '/api/stop':
                     master.stop_event.set()
                     return self.obj(202, {'status': 'STOP REQUESTED'})
