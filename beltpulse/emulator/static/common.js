@@ -139,13 +139,25 @@ async function gated(title, init) {
   try { user = await checkSession(); } catch (e) { user = {unavailable: e.message}; }
   if (user && !user.unavailable) return open(user);
   const note = user?.unavailable ? `<p class="gate-error">${esc(user.unavailable)}</p>` : '';
-  gate.innerHTML = `<section class="panel gate-card"><span class="gate-lock">${ICONS.lock}</span>
-    <h2>Sign in to open ${esc(title)}</h2>
-    <p class="muted">Use the same account as Advait MineIntelligence. This area is not shown to visitors who aren't signed in.</p>${note}
-    <form id="signin"><label class="field"><span>Email</span><input name="email" type="email" autocomplete="username" required></label>
-      <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
-      <p class="gate-error" id="signin-error" role="alert"></p>
-      <button class="primary" type="submit">Sign in</button></form></section>`;
+  const returnUrl = $('meta[name="beltpulse-return-url"]')?.content;
+  let demoUrl = 'https://advaitsi.com/contact/';
+  try { demoUrl = new URL('/contact/', returnUrl).href; } catch { /* no return URL: use the public site */ }
+  gate.innerHTML = `<section class="gate-brand" aria-hidden="true">
+      <span class="gate-logo"><img class="dark" src="assets/advait-mark.webp" alt=""><img class="light" src="assets/advait-mark-light.png" alt=""></span>
+      <span class="wordmark gate-word">ΛDVΛIT</span>
+      <span class="gate-tag">Super Intelligence</span>
+      <span class="gate-sub">Vision &nbsp;·&nbsp; Intelligence &nbsp;·&nbsp; Action</span>
+      <span class="gate-product">BeltGuard AI &nbsp;·&nbsp; CCTV Intelligence</span></section>
+    <section class="gate-form"><div class="gate-card">
+      <span class="gate-lock">${ICONS.lock}</span>
+      <h2>Sign in</h2>
+      <p class="muted">Open ${esc(title)} with your Advait console account, the same one used for MineIntelligence. Accounts are provisioned by an administrator.</p>${note}
+      <form id="signin"><label class="field"><span>Email</span><input name="email" type="email" autocomplete="username" placeholder="you@company.com" required></label>
+        <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required></label>
+        <p class="gate-error" id="signin-error" role="alert"></p>
+        <button class="primary" type="submit">Sign in</button></form>
+      <div class="gate-demo"><span>Don't have an account?</span><a class="button" href="${esc(demoUrl)}">Book a demo →</a></div>
+      <a class="gate-back" href="./">← Back to live monitor</a></div></section>`;
   $('#signin').onsubmit = async e => {
     e.preventDefault();
     const form = e.target, submit = $('button', form), error = $('#signin-error');

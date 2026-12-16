@@ -151,14 +151,40 @@ label.small { font-weight: 600; }
 .field input { min-height: 42px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--field-bg); color: var(--text); font: inherit; }
 .field input:focus { outline: none; border-color: var(--accent-strong); box-shadow: 0 0 0 3px var(--accent-bg); }
 
-/* ---- sign-in gate ---- */
-.gate { display: grid; place-items: center; min-height: 60vh; padding: 40px 16px; }
-.gate-card { width: min(100%, 420px); text-align: center; display: grid; gap: 14px; padding: 30px 28px; }
-.gate-lock { justify-self: center; display: grid; place-items: center; width: 54px; height: 54px; border-radius: 16px; background: var(--accent-bg); color: var(--accent); }
-.gate-lock svg { width: 26px; height: 26px; }
-.gate-card h2 { justify-content: center; margin: 0; font-size: 22px; }
-.gate-card form { display: grid; gap: 12px; }
+/* ---- sign-in gate: Advait logo on the left, credentials on the right (as on the Advait console login) ---- */
+.gate { display: grid; grid-template-columns: 1fr 1fr; min-height: calc(100vh - 73px); }
+.gate-brand { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 48px 32px; overflow: hidden;
+  border-right: 1px solid var(--line); background: radial-gradient(46rem 34rem at 30% 20%, var(--bg-glow-a), transparent 65%), radial-gradient(34rem 26rem at 85% 90%, var(--bg-glow-b), transparent 65%), var(--panel2); }
+.gate-brand::after { content: ""; position: absolute; width: 520px; height: 520px; border-radius: 50%; border: 1px solid var(--line); box-shadow: 0 0 0 70px rgba(28, 124, 255, .03), 0 0 0 140px rgba(28, 124, 255, .02); pointer-events: none; }
+.gate-logo { position: relative; z-index: 1; width: min(46%, 300px); aspect-ratio: 360 / 262; display: grid; place-items: center; margin-bottom: 14px; }
+.gate-logo::before { content: ""; position: absolute; inset: 8%; border-radius: 50%; background: rgba(28, 124, 255, .38); filter: blur(34px); animation: glow 4.5s ease-in-out infinite; }
+html[data-theme="light"] .gate-logo::before { background: rgba(28, 124, 255, .18); }
+.gate-logo img { position: relative; width: 100%; height: 100%; object-fit: contain; }
+.gate-logo .light { display: none; }
+html[data-theme="light"] .gate-logo .light { display: block; }
+html[data-theme="light"] .gate-logo .dark { display: none; }
+.gate-word { position: relative; z-index: 1; font-size: clamp(30px, 3.4vw, 52px); letter-spacing: .32em; padding-left: .32em; }
+.gate-tag { position: relative; z-index: 1; font-size: 13px; font-weight: 650; letter-spacing: .38em; text-transform: uppercase; color: var(--muted); padding-left: .38em; }
+.gate-sub { position: relative; z-index: 1; font-size: 11px; letter-spacing: .24em; text-transform: uppercase; color: var(--accent); }
+.gate-product { position: relative; z-index: 1; margin-top: 28px; padding: 7px 16px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--accent-bg); color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.gate-form { display: grid; place-items: center; padding: 40px clamp(20px, 5vw, 64px); }
+.gate-card { width: min(100%, 400px); display: grid; gap: 14px; text-align: left; }
+.gate-lock { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--accent-bg); color: var(--accent); }
+.gate-lock svg { width: 24px; height: 24px; }
+.gate-card h2 { margin: 4px 0 0; font-size: 28px; letter-spacing: -.02em; }
+.gate-card > p { margin: 0; }
+.gate-card form { display: grid; gap: 14px; margin-top: 6px; }
 .gate-error { min-height: 1.3em; color: var(--bad); font-size: 13px; margin: 0; }
+.gate-demo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); font-size: 13px; color: var(--muted); }
+.gate-demo .button { min-height: 34px; padding: 5px 12px; font-size: 13px; color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+.gate-back { justify-self: center; margin-top: 2px; font-size: 12px; color: var(--muted); text-decoration: none; }
+.gate-back:hover { color: var(--accent); }
+@media (max-width: 900px) {
+  .gate { grid-template-columns: 1fr; }
+  .gate-brand { padding: 36px 20px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .gate-logo { width: 170px; }
+  .gate-product { margin-top: 12px; }
+}
 
 /* ---- data ---- */
 table { width: 100%; border-collapse: collapse; }
