@@ -3,7 +3,6 @@ import logging
 import hashlib
 import math
 import time
-from bisect import bisect_right
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,6 +23,11 @@ PREROLL_S = 3.
 ROI_REFRESH_FRAMES = 12
 # The displayed video trails the analysis by this long, so each box is ready for the frame it belongs to.
 LOOKAHEAD_S = .6
+# A replay analyses every REPLAY_STEP-th frame, the same frames on every run, speed and machine. When the model is
+# slower than that, the video waits for it; frames are never skipped to keep up, or a short-lived object is missed.
+REPLAY_STEP = 6
+# How far the replay clock may run past the frame being analysed before the video has to wait.
+CLOCK_SLACK_S = LOOKAHEAD_S / 2
 LOCALIZE_SCORE = .1
 
 
@@ -193,6 +197,7 @@ class CctvRunner:
         if self.replay:
             end = self.times[-1] + (self.times[-1] - self.times[-2] if total_frames > 1 else 1 / fps)
         index, used = -1, 0
+        sample_step = self.stride * REPLAY_STEP if self.realtime else self.stride
         start = time.monotonic()
         last_frame = start
         camera_ready = False
@@ -204,18 +209,19 @@ class CctvRunner:
                 master.begin_playback(self.times[self.start], end, LOOKAHEAD_S)
             while not master.stop_event.is_set():
                 if self.realtime:
-                    position = master.playback_position()
-                    target = min(max(0, bisect_right(self.times, position) - 1), total_frames - 1)
-                    if position >= end:
+                    last = total_frames - 1 - self.start
+                    if index >= last:
                         eof = True
                         break
-                    while self.start + index + 1 < target:
+                    goal = 0 if index < 0 else min(index + sample_step, last)
+                    master.limit_playback(self.times[self.start + goal] + CLOCK_SLACK_S)
+                    while index + 1 < goal:
                         if not cap.grab():
                             # Container frame counts can overstate the decodable final frames.
                             if self.start + index + 1 >= total_frames - 3:
                                 eof = True
                                 break
-                            raise RuntimeError(f'Video decode failed before frame {target}')
+                            raise RuntimeError(f'Video decode failed before frame {self.start + goal}')
                         index += 1
                     if eof:
                         break
@@ -238,7 +244,7 @@ class CctvRunner:
                     continue
                 last_frame = time.monotonic()
                 index += 1
-                if index % self.stride:
+                if not self.realtime and index % self.stride:
                     continue
                 captured = time.monotonic_ns()
                 frame_number = self.start + index
@@ -288,7 +294,7 @@ class CctvRunner:
                         'size': list(image.shape[1::-1]), 'roi': roi, 'video_id': self.video_id,
                         'timestamp_source': timestamp_source, 'source_fps': fps,
                         'frames_decoded': index + 1,
-                        'total_frames': total_frames, 'stride': self.stride}
+                        'total_frames': total_frames, 'stride': sample_step}
                 for track in tracks:
                     track_id = track['tracking_id']
                     if track_id in registered:
@@ -324,11 +330,12 @@ class CctvRunner:
                 if self.replay and not self.realtime:
                     master.stop_event.wait(max(0, self.stride / fps - (time.monotonic() - last_frame)))
                 elif self.realtime:
-                    upcoming = self.times[min(self.start + index + 1, total_frames - 1)]
+                    upcoming = self.times[min(self.start + index + sample_step, total_frames - 1)]
                     master.stop_event.wait(max(0, (upcoming - master.playback_position()) / master.playback_rate))
             if eof and self.realtime:
                 # Let the delayed display reach the end before the run is reported finished.
-                master.stop_event.wait(LOOKAHEAD_S / master.playback_rate)
+                master.limit_playback(None)
+                master.stop_event.wait(max(0, (end - master.playback_position() + LOOKAHEAD_S) / master.playback_rate))
         finally:
             cap.release()
             master.finish_tracks(tracker.finish(), eof=eof, decoded_frames=index + 1)

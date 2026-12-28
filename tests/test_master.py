@@ -4,6 +4,7 @@ import time
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -127,7 +128,7 @@ class MasterTests(unittest.TestCase):
             self.assertEqual((second['key'], second['anomaly_id']), ('2-1', 'ANM-001'))
 
     def test_slowed_playback_slows_the_clock_and_belt_dead_reckoning(self):
-        for speed in (0, 1.5, True, 'fast'):
+        for speed in (0, 1.5, True, 'fast', .75, 1):
             with self.assertRaisesRegex(ValueError, 'Playback speed'):
                 self.master.start(speed)
         self.master.playback_rate = .5
@@ -140,6 +141,25 @@ class MasterTests(unittest.TestCase):
         full, half = track.view(10_000_000_000), track.view(10_000_000_000, .5)
         self.assertAlmostEqual(full['current_m'] - 600, 2 * (half['current_m'] - 600), delta=.2)
         self.assertAlmostEqual(half['eta_head_s'] * .5, half['to_head_m'] / self.master.site.speed, delta=.2)
+
+    def test_replay_clock_waits_at_its_limit_without_making_up_the_time(self):
+        self.master.playback_rate = .5
+        self.master.begin_playback(10, 100)
+        self.master.limit_playback(10.05)
+        time.sleep(.4)
+        self.assertEqual(self.master.playback_position(), 10.05)
+        self.master.limit_playback(20)
+        time.sleep(.2)
+        self.assertAlmostEqual(self.master.playback_position(), 10.15, delta=.08)
+
+    def test_missed_healthy_heartbeat_does_not_end_the_run(self):
+        gateway = self.master.runtime.gateway(self.master.belt)
+        with patch.object(gateway, 'heartbeat', side_effect=TimeoutError):
+            with self.assertLogs('beltpulse.emulator.master', 'WARNING'):
+                self.master.observe(self.frame(False), b'jpeg')
+            with self.assertRaises(TimeoutError):
+                self.master.mark_camera(False)
+        self.assertEqual(self.master.frames_scored, 1)
 
     def test_stale_alarm_is_rejected_by_gateway(self):
         self.master.observe(self.frame(False), b'jpeg')

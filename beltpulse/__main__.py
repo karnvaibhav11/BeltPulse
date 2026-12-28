@@ -28,7 +28,7 @@ def main():
                         help='Browser-compatible copy of the recording with identical frames and timing')
     parser.add_argument('--start-frame', type=int)
     parser.add_argument('--stride', type=int, default=1,
-                        help='Minimum interval in frames between inference samples; replay may skip more to stay real-time')
+                        help='Analyse every Nth camera frame; a replay multiplies its own sampling step by N')
     parser.add_argument('--max-frames', type=int, help='Limit scored frames per replay')
     args = parser.parse_args()
     if args.stride < 1 or (args.max_frames is not None and args.max_frames < 1):

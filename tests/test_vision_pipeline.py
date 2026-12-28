@@ -11,7 +11,7 @@ VISION = importlib.util.find_spec('cv2') is not None and importlib.util.find_spe
 
 @unittest.skipUnless(VISION, 'Vision dependencies are optional for simulator-only tests')
 class VisionPipelineTests(unittest.TestCase):
-    def test_replay_keeps_source_speed_and_skips_frames_when_inference_is_slow(self):
+    def test_replay_analyses_every_sample_and_holds_the_video_when_inference_is_slow(self):
         import cv2
         import numpy as np
         from beltpulse.emulator.runner import CctvRunner
@@ -35,7 +35,8 @@ class VisionPipelineTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory, \
                 patch('beltpulse.emulator.runner.AnomalyEngine', SlowEngine), \
-                patch('beltpulse.emulator.runner.BeltROI', ROI):
+                patch('beltpulse.emulator.runner.BeltROI', ROI), \
+                patch('beltpulse.emulator.runner.REPLAY_STEP', 2):
             video = Path(directory) / 'source.mp4'
             writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*'mp4v'), 20, (320, 180))
             self.assertTrue(writer.isOpened())
@@ -45,17 +46,18 @@ class VisionPipelineTests(unittest.TestCase):
             selection = {'threshold_on': .5, 'threshold_off': .25, 'debounce': {'k': 1, 'n': 1}}
             with Master('synthetic', .5, 'speed test', .25) as master:
                 master.runner = CctvRunner(master, selection, None, None, None, str(video), 0, 1, None, True)
+                scored, observe = [], master.observe
+                master.observe = lambda meta, *a, **kw: (scored.append(meta['index']), observe(meta, *a, **kw))
                 start = time.monotonic()
-                master.start()
-                master.worker.join(10)
+                master.start(.5)
+                master.worker.join(20)
                 elapsed = time.monotonic() - start
                 self.assertFalse(master.worker.is_alive())
                 self.assertEqual(master.status, 'finished', master.message)
                 self.assertTrue(master.video_completed)
-                self.assertGreaterEqual(elapsed, 1.8)
-                self.assertLess(elapsed, 2.8)
-                self.assertLess(master.frames_scored, 30)
-                self.assertGreater(master.frame['index'], 32)
+                # Every second frame plus the last one, although the model cannot keep up with the 4 s replay.
+                self.assertEqual(scored, [*range(0, 40, 2), 39])
+                self.assertGreaterEqual(elapsed, 4)
                 self.assertAlmostEqual(master.playback_position(), 2.0, delta=.01)
 
     def test_inverse_crop_resize_and_padding_coordinates(self):

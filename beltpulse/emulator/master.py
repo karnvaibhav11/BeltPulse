@@ -16,6 +16,8 @@ from .site import Site, Track
 
 LOG = logging.getLogger(__name__)
 SOURCE = 'conveyorguard'
+# Selectable replay speeds: fraction of the recording's own speed -> the label shown to the operator.
+PLAYBACK_SPEEDS = {.5: '1×', .25: '0.5×'}
 KIND = Kind.FOREIGN_MATERIAL
 EVIDENCE_KINDS = ('snapshot', 'gradcam', 'crop')
 # Proposed plant budget from docs/ARCHITECTURE.md; capture/transmit (120 ms) cannot be measured on a recording.
@@ -71,7 +73,7 @@ class Master(ScadaSimulator):
         self.jpeg, self.jpeg_seq = None, 0
         self.events, self.evidence = [], {}
         self.telemetry = {k: deque(maxlen=600) for k in ('roi_ms', 'infer_ms', 'cam_ms', 'frame_ms')}
-        self.playback_rate = 1.0
+        self.playback_rate = .5
         self._reset()
 
     def _reset(self):
@@ -83,6 +85,7 @@ class Master(ScadaSimulator):
         self.video_completed, self.frames_decoded = False, 0
         self.playback_epoch, self.playback_start, self.playback_duration, self.playback_frozen = None, 0, None, None
         self.playback_lookahead = 0
+        self.playback_limit = None
 
     def begin_playback(self, start, duration, lookahead=0):
         """Start the analysis clock; the displayed video trails it by `lookahead` seconds."""
@@ -90,16 +93,26 @@ class Master(ScadaSimulator):
             self.playback_start, self.playback_duration, self.playback_lookahead = start, duration, lookahead
             self.playback_epoch = time.monotonic()
             self.status = 'running'
-            self.message = (f'Playing recording at {self.playback_rate:g}× speed; inference samples frames'
-                            if self.playback_rate != 1 else 'Playing recording at original speed; inference samples frames')
+            label = PLAYBACK_SPEEDS.get(self.playback_rate, f'{self.playback_rate:g}×')
+            self.message = f'Playing recording at {label} speed; the video waits whenever the model is still analysing'
+
+    def limit_playback(self, position):
+        """Hold the replay clock at `position` (recording seconds) until the limit moves on; None removes it."""
+        with self.lock:
+            self.playback_position()  # time already spent waiting at the old limit is not replayed later
+            self.playback_limit = position
 
     def playback_position(self):
-        if self.playback_frozen is not None:
-            return self.playback_frozen
-        if self.playback_epoch is None:
-            return None
-        return min(self.playback_start + max(0, time.monotonic() - self.playback_epoch) * self.playback_rate,
-                   self.playback_duration)
+        with self.lock:
+            if self.playback_frozen is not None:
+                return self.playback_frozen
+            if self.playback_epoch is None:
+                return None
+            position = self.playback_start + max(0, time.monotonic() - self.playback_epoch) * self.playback_rate
+            if self.playback_limit is not None and position > self.playback_limit:
+                self.playback_epoch += (position - self.playback_limit) / self.playback_rate
+                position = self.playback_limit
+            return min(position, self.playback_duration)
 
     def close(self):
         self.closing.set()
@@ -138,8 +151,8 @@ class Master(ScadaSimulator):
             if self.worker and self.worker.is_alive():
                 raise ValueError('Inference is already running')
             if speed is not None:
-                if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not .1 <= speed <= 1:
-                    raise ValueError('Playback speed must be between 0.1 and 1')
+                if isinstance(speed, bool) or speed not in tuple(PLAYBACK_SPEEDS):
+                    raise ValueError(f'Playback speed must be one of {", ".join(map(str, PLAYBACK_SPEEDS))}')
                 self.playback_rate = float(speed)
             if self.runner is None:
                 raise RuntimeError('No ConveyorGuard source configured')
@@ -385,6 +398,11 @@ class Master(ScadaSimulator):
         with self.lock:
             try:
                 self.runtime.gateway(self.belt).heartbeat(self.belt, healthy)
+            except (OSError, RuntimeError):
+                if not healthy:
+                    raise
+                # A late reply on a busy machine must not end the run and lose the rest of the recording.
+                LOG.warning('PLC simulator missed a healthy heartbeat; retrying on the next frame', exc_info=True)
             finally:
                 self.runtime.transport.close()
 
@@ -488,13 +506,15 @@ class Master(ScadaSimulator):
             latest = self.events[-1] if self.events and self.events[-1]['run'] == self.run_number else None
             incident = self.incident
             alarm_ack = incident is not None and (self.belt, KIND.name) in self.acks
+            position = self.playback_position()
             state = {
                 'belt': self.belt, 'camera': self.site.camera, 'model': self.arch, 'threshold': self.threshold,
                 'threshold_off': self.threshold_off, 'source': self.source_label, 'run': self.run_number,
                 'status': self.status,
                 'playback': {'enabled': bool(getattr(self.runner, 'replay', False) and
                                              getattr(self.runner, 'realtime', False)),
-                             'position': self.playback_position(),
+                             'position': position,
+                             'holding': self.playback_limit is not None and position == self.playback_limit,
                              'start': self.playback_start, 'lookahead': self.playback_lookahead,
                              'rate': self.playback_rate,
                              'duration': self.playback_duration},

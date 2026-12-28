@@ -13,8 +13,7 @@
     <div><div class="eyebrow">Dipka CHP / Conveyor P1</div><h1>Conveyor monitor</h1>
       <p>Watch ConveyorGuard detect foreign material and follow the simulated alarm response.</p></div>
     <div class="actions"><label class="small muted" for="speed">Speed</label>
-      <select id="speed" aria-label="Replay speed"><option value="0.25">0.25×</option><option value="0.5" selected>0.5×</option>
-        <option value="0.75">0.75×</option><option value="1">1× (original)</option></select>
+      <select id="speed" aria-label="Replay speed"><option value="0.5" selected>1×</option><option value="0.25">0.5×</option></select>
       <button class="primary" id="start" disabled>Start replay</button>
       <button id="stop" disabled>Stop replay</button><a class="button" href="api/report" download>Export report</a></div>
   </div>
@@ -95,12 +94,12 @@ function render(s) {
   renderVideo(s);
   $('#cam').textContent = `${s.camera.name} · Ch ${s.camera.chainage_m} m`;
   $('#camera-source').textContent = s.source;
-  $('#hud').innerHTML = f ? `<span>Last analyzed frame</span><span>${num(f.seconds, 2)} s</span><span>Frame ${f.index}</span>` : '';
+  $('#hud').innerHTML = f ? `<span>Last analyzed frame</span><span>${num(f.seconds, 2)} s</span><span>Frame ${f.index}</span>${s.playback?.holding && s.status === 'running' ? '<span>Waiting for model</span>' : ''}` : '';
   $('#ton').textContent = num(s.threshold, 4); $('#toff').textContent = num(s.threshold_off, 4);
   drawTimeline(s);
   $('#score').textContent = f ? num(f.score, 4) : '—';
   $('#score').className = 'big ' + (f && f.active ? 'bad' : f && f.score >= s.threshold ? 'warn' : 'ok');
-  $('#scoremeta').textContent = f ? `${s.anomaly_count} registered anomalies · ${s.telemetry.frames_scored} frames scored${s.playback?.enabled ? ' · real-time sampling; frames may be skipped' : f.total_frames ? ' / ' + f.total_frames : ''}${s.status !== 'running' ? ' · Last analyzed frame' : ''}` : 'No frames scored';
+  $('#scoremeta').textContent = f ? `${s.anomaly_count} registered anomalies · ${s.telemetry.frames_scored} frames scored${s.playback?.enabled ? ` · 1 frame in ${f.stride} analysed; video waits for the model` : f.total_frames ? ' / ' + f.total_frames : ''}${s.status !== 'running' ? ' · Last analyzed frame' : ''}` : 'No frames scored';
 
   // Every unresolved anomaly stays on the belt (measured in view, dead-reckoned after) until it is removed.
   const tracks = s.tracks || [];
@@ -164,7 +163,7 @@ function boxAt(trail, t) {
 function visibleTracks(s) {
   if (!s.playback?.enabled) return s.tracks || [];
   const video = $('#recording');
-  if (!['running', 'finished'].includes(s.status) || video.paused || video.seeking) return [];
+  if (!['running', 'finished'].includes(s.status) || (video.paused && !s.playback.holding) || video.seeking) return [];
   return (s.tracks || []).flatMap(t => {
     const bbox = boxAt(t.trail, video.currentTime);
     return bbox ? [{...t, bbox}] : [];
@@ -218,7 +217,10 @@ function renderVideo(s) {
     if (recording.readyState >= 1 && Math.abs(recording.currentTime - target) > .3) {
       recording.currentTime = target;
     }
-    if (s.status === 'running' && recording.paused && !recording.ended) {
+    // While the model catches up the clock stands still: pause on it rather than run ahead and jump back.
+    if (s.status === 'running' && s.playback.holding && recording.currentTime >= target) {
+      recording.pause();
+    } else if (s.status === 'running' && recording.paused && !recording.ended) {
       recording.play().catch(e => { empty.hidden = false; empty.textContent = `Playback error: ${e.message}`; });
     } else if (!['running', 'finished'].includes(s.status) && !recording.paused) {
       recording.pause();
